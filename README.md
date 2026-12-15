@@ -1,0 +1,76 @@
+# SignalRGB extra plugins
+
+Unofficial plugins and patches in the [SignalRGB](https://signalrgb.com) plugin format.
+They are not made, reviewed or endorsed by WhirlwindFX (SignalRGB), ASUS or AMD.
+
+## Asus TUF Radeon RX 7900 XTX
+
+`Plugins/Asus/GPUs/Asus_Radeon_GPU.js` drives the lighting of the Asus TUF Gaming Radeon RX 7900 XTX
+(PCI `1002:744c`, subsystem `1043:0506`). The card has an ENE lighting controller at SMBus address `0x67`.
+
+- **Detection.** `Scan` only looks at AMD GPU buses of a card from its list. It checks the ENE signature
+  with reads before it writes anything, and keeps only the controllers whose registers it knows.
+- **Colors.** The plugin writes the colors in direct mode, one block of up to 10 LEDs at a time.
+- **Nothing saved.** The plugin never writes to the controller's flash. When the host stops, the card can go
+  back to the effect saved in it.
+- **Status.** Tested against a simulated controller only. Not tested on the card yet.
+
+### With SignalRGB on Windows
+
+Copy `Asus_Radeon_GPU.js` into SignalRGB's plugin folder, `Documents\WhirlwindFX\Plugins`, then restart SignalRGB.
+Close Armoury Crate first: its `LightingService.exe` also drives the card.
+
+### On Linux
+
+The controller sits on the amdgpu "OEM" I2C bus. Linux exposes that bus from kernel 6.15, and only when the
+card's VBIOS declares it. The host needs the `i2c-dev` module and read-write access to the bus's `/dev/i2c-*` node.
+
+## RestoreHardwareMode
+
+`RestoreHardwareMode()` is an optional plugin export. A host calls it when it stops controlling a device:
+the device goes back to its own lighting, run by its firmware. SignalRGB does not call it.
+
+The Radeon plugin has it. The patches in `patches/` add it to two plugins of the
+[SignalRGB plugin repository](https://gitlab.com/signalrgb/signal-plugins):
+
+| Patch | Plugin it changes | Branches | Hardware lighting |
+|---|---|---|---|
+| `Asus_Ampere_Lovelace_GPU.patch` | `Plugins/Asus/GPUs/Asus_Ampere_Lovelace_GPU.js` | `beta` | rainbow effect |
+| `Asus_Ampere_Lovelace_GPU.master.patch` | the same plugin, in its older form | `master` | rainbow effect |
+| `ASUS_Legacy_GPU.patch` | `Plugins/Asus/GPUs/ASUS_Legacy_GPU.js` | `beta`, `master` | color cycle effect |
+
+The patches only add a function. It sends the commands the plugin already uses to give the card its own
+lighting back, and saves nothing to the card.
+
+### Compatibility
+
+`patches/manifest.toml` lists each patch with the repository and the branches it applies to.
+A host applies a patch only to plugins from that repository and one of those branches:
+
+```toml
+[[patch]]
+file = "ASUS_Legacy_GPU.patch"
+description = "Adds RestoreHardwareMode() to the ASUS legacy GPU plugin"
+repository = "https://gitlab.com/signalrgb/signal-plugins.git"
+branches = ["beta", "master"]
+```
+
+To apply a patch by hand, run this in a clone of the SignalRGB plugin repository:
+
+```sh
+git apply /path/to/patches/ASUS_Legacy_GPU.patch
+```
+
+## Tests
+
+```sh
+npm ci --ignore-scripts
+npm test
+python3 scripts/check_patches.py   # checks the patches against the branches of the manifest
+```
+
+GitHub Actions runs both every week, because the patched plugins keep changing upstream.
+
+## License
+
+[MIT](LICENSE), for the code of this repository. The files the patches change belong to their authors.
