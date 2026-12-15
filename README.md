@@ -13,6 +13,8 @@ They are not made, reviewed or endorsed by WhirlwindFX (SignalRGB), ASUS or AMD.
 - **Colors.** The plugin writes the colors in direct mode, one block of up to 10 LEDs at a time.
 - **Nothing saved.** The plugin never writes to the controller's flash. When the host stops, the card can go
   back to the effect saved in it.
+- **SignalRGB checks.** The plugin passes the checks of the SignalRGB plugin repository: its ESLint rules, its
+  plugin validator, its duplicate GPU check, and its Jest setup, which runs the plugin's tests.
 - **Status.** Tested against a simulated controller only. Not tested on the card yet.
 
 ### With SignalRGB on Windows
@@ -72,13 +74,18 @@ GitHub Actions runs both every week, because the patched plugins keep changing u
 
 ## Where the code comes from
 
-The Radeon plugin is written for this repository. It follows SignalRGB's plugin interface (the exported
-functions, the parameters, the calls to `bus` and `device`), so that SignalRGB and compatible hosts can load it.
-The ENE register map is the one OpenRGB uses for these controllers.
+The Radeon plugin is built like SignalRGB's own plugins, so that SignalRGB loads it as one of them:
+
+- its exports, parameters, card list and shutdown follow SignalRGB's Asus Ampere/Lovelace GPU plugin, which
+  drives the same kind of ENE controller through a graphics card bus, and sends its commands the same way;
+- its ENE controller code follows SignalRGB's ENE RAM plugin.
+
+The ENE controller models and their register layout come from OpenRGB.
 
 A patch holds no copy of the plugin it changes, only the new function and the two unchanged lines that tell
 `git apply` where it goes: the blank line before it and the first line of the function that follows it.
 
 ## License
 
-[MIT](LICENSE), for the code of this repository. The files the patches change belong to their authors.
+[MIT](LICENSE), for what this repository adds. The SignalRGB plugin repository has no license: the code that
+comes from it, in the Radeon plugin and in the files the patches change, belongs to its authors.
