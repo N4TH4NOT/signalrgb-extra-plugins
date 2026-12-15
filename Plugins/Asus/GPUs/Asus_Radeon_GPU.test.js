@@ -119,7 +119,7 @@ beforeEach(() => {
 		global.shutdownMode = "Hardware";
 		global.shutdownColor = "#000000";
 		global.LightingMode = "Canvas";
-		global.forcedColor = "#009bde";
+		global.forcedColor = "#ffffff";
 	});
 });
 
@@ -191,6 +191,33 @@ describe("Asus Radeon GPU", () => {
 		const writes = controller.writes.length;
 		Plugin.Render();
 		expect(controller.writes.length).toBe(writes);
+	});
+
+	test("Forced lighting mode shows the forced color on every LED", () => {
+		const controller = new SimulatedENEController("AUMA0-E6K5-1110", 22);
+		global.bus = MockGPUBus({ controller }).fixed;
+		global.LightingMode = "Forced";
+		global.forcedColor = "#102030";
+
+		Plugin.Initialize();
+
+		for (let led = 0; led < 22; led++) {
+			expect([0, 1, 2].map((byte) => controller.read(0x8100 + led * 3 + byte))).toEqual([0x10, 0x30, 0x20]);
+		}
+		expect(global.device.color).not.toHaveBeenCalled();
+	});
+
+	test("BrandGPUList gives the host the card's PCI IDs and controller address", () => {
+		expect(Plugin.BrandGPUList()).toEqual([
+			{
+				Name: "Asus TUF Radeon RX 7900 XTX Gaming OC",
+				Vendor: 0x1002,
+				Device: 0x744c,
+				SubVendor: 0x1043,
+				SubDevice: 0x0506,
+				Address: 0x67,
+			},
+		]);
 	});
 
 	test("A first generation controller gets its colors at 0x8000", () => {

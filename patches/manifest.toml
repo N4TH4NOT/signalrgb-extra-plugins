@@ -1,19 +1,14 @@
 # Patches for plugins of other repositories, and where each one applies.
 # A host applies a patch only to plugins that come from the repository and
 # one of the branches listed with it. The files a patch changes come from the
-# diff itself.
+# diff itself. A patch only adds a function: the rest of the plugin, its
+# Publisher() included, stays as it is.
 
 [[patch]]
 file = "Asus_Ampere_Lovelace_GPU.patch"
 description = "Adds RestoreHardwareMode() to the ASUS Ampere/Lovelace GPU plugin: the card goes back to its rainbow effect"
 repository = "https://gitlab.com/signalrgb/signal-plugins.git"
-branches = ["beta"]
-
-[[patch]]
-file = "Asus_Ampere_Lovelace_GPU.master.patch"
-description = "The same, for the older Ampere/Lovelace GPU plugin of the master branch"
-repository = "https://gitlab.com/signalrgb/signal-plugins.git"
-branches = ["master"]
+branches = ["beta", "master"]
 
 [[patch]]
 file = "ASUS_Legacy_GPU.patch"

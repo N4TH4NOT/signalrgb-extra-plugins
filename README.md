@@ -35,12 +35,11 @@ The Radeon plugin has it. The patches in `patches/` add it to two plugins of the
 
 | Patch | Plugin it changes | Branches | Hardware lighting |
 |---|---|---|---|
-| `Asus_Ampere_Lovelace_GPU.patch` | `Plugins/Asus/GPUs/Asus_Ampere_Lovelace_GPU.js` | `beta` | rainbow effect |
-| `Asus_Ampere_Lovelace_GPU.master.patch` | the same plugin, in its older form | `master` | rainbow effect |
+| `Asus_Ampere_Lovelace_GPU.patch` | `Plugins/Asus/GPUs/Asus_Ampere_Lovelace_GPU.js` | `beta`, `master` | rainbow effect |
 | `ASUS_Legacy_GPU.patch` | `Plugins/Asus/GPUs/ASUS_Legacy_GPU.js` | `beta`, `master` | color cycle effect |
 
 The patches only add a function. It sends the commands the plugin already uses to give the card its own
-lighting back, and saves nothing to the card.
+lighting back, and saves nothing to the card. The rest of the plugin stays as it is, its `Publisher()` included.
 
 ### Compatibility
 
@@ -69,7 +68,19 @@ npm test
 python3 scripts/check_patches.py   # checks the patches against the branches of the manifest
 ```
 
+`check_patches.py` fails when a patch no longer applies to one of its branches, or when it changes the
+`Publisher()` of the plugin it patches.
+
 GitHub Actions runs both every week, because the patched plugins keep changing upstream.
+
+## Where the code comes from
+
+The Radeon plugin is written for this repository. It follows SignalRGB's plugin interface (the exported
+functions, the parameters, the calls to `bus` and `device`), so that SignalRGB and compatible hosts can load it.
+The ENE register map is the one OpenRGB uses for these controllers.
+
+A patch holds no copy of the plugin it changes, only the new function and the two unchanged lines that tell
+`git apply` where it goes: the blank line before it and the first line of the function that follows it.
 
 ## License
 

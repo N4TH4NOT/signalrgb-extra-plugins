@@ -1,6 +1,12 @@
 // Unofficial plugin: not made or endorsed by WhirlwindFX (SignalRGB), ASUS or AMD.
-// It talks to the card's ENE lighting controller over SMBus. A wrong SMBus write can damage
-// hardware: change this file only if you know the ENE protocol. It never writes to the controller's flash.
+// It drives the ENE lighting controller of the Asus TUF Gaming Radeon RX 7900 XTX over SMBus.
+// A wrong SMBus write can damage hardware: change this file only if you know the ENE protocol.
+// It never writes to the controller's flash.
+//
+// The exported functions, the parameters and the calls to `bus` and `device` follow SignalRGB's plugin
+// interface, so that SignalRGB and compatible hosts can load this plugin. The ENE register map is the one
+// OpenRGB uses for these controllers.
+
 export function Name() {
 	return "Asus Radeon GPU";
 }
@@ -14,7 +20,8 @@ export function Type() {
 	return "SMBUS";
 }
 export function Size() {
-	return [30, 1];
+	// Room for as many LEDs as an ENE controller holds: Initialize then sets the card's own count.
+	return [32, 1];
 }
 export function DefaultPosition() {
 	return [192, 127];
@@ -23,12 +30,13 @@ export function DefaultScale() {
 	return 12.5;
 }
 export function LedNames() {
-	return vLedNames;
+	return ledNames;
 }
 export function LedPositions() {
-	return vLedPositions;
+	return ledPositions;
 }
 export function ConflictingProcesses() {
+	// Armoury Crate's lighting service drives the same controller.
 	return ["LightingService.exe"];
 }
 export function DeviceType() {
@@ -37,12 +45,8 @@ export function DeviceType() {
 export function ImageUrl() {
 	return "https://assets.signalrgb.com/devices/default/gpu.png";
 }
-/* global
-shutdownMode:readonly
-shutdownColor:readonly
-LightingMode:readonly
-forcedColor:readonly
-*/
+
+// The host gives the plugin one global variable per parameter, named after its `property`.
 export function ControllableParameters() {
 	return [
 		{
@@ -81,93 +85,90 @@ export function ControllableParameters() {
 			min: "0",
 			max: "360",
 			type: "color",
-			default: "#009bde",
+			default: "#ffffff",
 		},
 	];
 }
 
-let vLedNames = [];
-let vLedPositions = [];
+let ledNames = [];
+let ledPositions = [];
 
-/** @type {ENEController | undefined} */
-let Controller;
-let OldRGBData = [];
+/** @type {EneController | undefined} The card's controller, once Initialize has found it. */
+let controller;
 
-/** @param {FreeAddressBus} bus */
+/** The bytes last sent to the controller: an unchanged frame is not sent again. */
+let lastFrame = [];
+
+/**
+ * Here `bus` reaches every address: each call takes the address first.
+ * Nothing is written to a chip before it has shown the ENE signature.
+ */
 export function Scan(bus) {
-	const FoundAddresses = [];
+	const card = bus.IsAMDGpuBus() ? cardOn(bus) : undefined;
 
-	if (!bus.IsAMDGpuBus()) {
-		return FoundAddresses;
+	if (!card) {
+		return [];
 	}
 
-	for (const GPU of AsusRadeonGPUIDs) {
-		if (!GPU.MatchesBus(bus)) {
-			continue;
-		}
+	const where = `address 0x${card.Address.toString(16)}`;
 
-		const Access = FreeAddressAccess(bus, GPU.Address);
-
-		// Same presence test as OpenRGB: the controller answers a plain read, or a read of register 0x00.
-		if (bus.ReadByteWithoutRegister(GPU.Address) < 0 && bus.ReadByte(GPU.Address, 0x00) < 0) {
-			bus.log(`No controller answered at address 0x${GPU.Address.toString(16)}.`, { toFile: true });
-			continue;
-		}
-
-		if (!ENEController.HasSignature(Access)) {
-			bus.log(`The controller at address 0x${GPU.Address.toString(16)} is not an ENE controller.`, { toFile: true });
-			continue;
-		}
-
-		const ControllerName = new ENEController(Access).ReadDeviceName();
-
-		if (!(ControllerName in ENEControllerLayouts)) {
-			bus.log(`Unsupported ENE controller: [${ControllerName}].`, { toFile: true });
-			continue;
-		}
-
-		bus.log(`Found ENE controller [${ControllerName}] for ${GPU.Name}.`, { toFile: true });
-		FoundAddresses.push(GPU.Address);
+	// A controller answers a plain read, or a read of its register 0x00 (OpenRGB's presence test).
+	if (bus.ReadByteWithoutRegister(card.Address) < 0 && bus.ReadByte(card.Address, 0x00) < 0) {
+		bus.log(`No controller answered at ${where}.`, { toFile: true });
+		return [];
 	}
 
-	return FoundAddresses;
+	const chip = boundTo(bus, card.Address);
+
+	if (!EneController.signatureOn(chip)) {
+		bus.log(`The controller at ${where} is not an ENE controller.`, { toFile: true });
+		return [];
+	}
+
+	const model = new EneController(chip).model();
+
+	if (!(model in LAYOUTS)) {
+		bus.log(`Unsupported ENE controller: [${model}].`, { toFile: true });
+		return [];
+	}
+
+	bus.log(`Found ENE controller [${model}] for ${card.Name}.`, { toFile: true });
+	return [card.Address];
 }
 
 export function Initialize() {
-	SetGPUNameFromBusIds();
+	const card = cardOn(bus);
 
-	Controller = new ENEController(bus);
-
-	const ControllerName = Controller.ReadDeviceName();
-	const LedCount = Controller.ReadLedCount(ControllerName);
-	device.log(`Device Controller Identifier: ${ControllerName}`, { toFile: true });
-	device.log(`Device LED Count: ${LedCount}`, { toFile: true });
-
-	vLedNames = [];
-	vLedPositions = [];
-
-	for (let i = 0; i < LedCount; i++) {
-		vLedNames.push(`LED ${i + 1}`);
-		vLedPositions.push([LedCount - 1 - i, 0]);
+	if (card) {
+		device.setName(card.Name);
 	}
 
-	device.setControllableLeds(vLedNames, vLedPositions);
-	device.setSize([Math.max(LedCount, 1), 1]);
+	controller = new EneController(bus);
+	const model = controller.model();
+	const count = controller.useLayoutOf(model);
+	device.log(`ENE controller ${model}: ${count} LEDs.`, { toFile: true });
 
-	OldRGBData = [];
-	Controller.SetDirectMode(true);
-	SendColors();
+	// The LEDs run from right to left on the canvas: LED 1 is at the right end.
+	ledNames = Array.from({ length: count }, (_, led) => `LED ${led + 1}`);
+	ledPositions = Array.from({ length: count }, (_, led) => [count - 1 - led, 0]);
+	device.setControllableLeds(ledNames, ledPositions);
+	device.setSize([Math.max(count, 1), 1]);
+
+	lastFrame = [];
+	controller.setDirectMode(true);
+	sendFrame();
 }
 
 export function Render() {
-	SendColors();
+	sendFrame();
 }
 
-export function Shutdown(SystemSuspending) {
-	if (SystemSuspending) {
-		SendColors("#000000"); // Lights off while the system sleeps
+/** @param {boolean} suspending true when the system goes to sleep. */
+export function Shutdown(suspending) {
+	if (suspending) {
+		sendFrame("#000000"); // Dark while the system sleeps.
 	} else if (shutdownMode === "SignalRGB") {
-		SendColors(shutdownColor);
+		sendFrame(shutdownColor);
 	} else {
 		RestoreHardwareMode();
 	}
@@ -178,270 +179,220 @@ export function Shutdown(SystemSuspending) {
  * it loaded from its own memory at power-on. Nothing is saved to the controller.
  */
 export function RestoreHardwareMode() {
-	if (Controller && !Controller.SetDirectMode(false)) {
+	if (controller && !controller.setDirectMode(false)) {
 		device.log("Could not hand the lighting back to the controller.", { toFile: true });
 	}
 }
 
 export function BrandGPUList() {
-	return AsusRadeonGPUIDs;
-}
-
-function SetGPUNameFromBusIds() {
-	for (const GPU of AsusRadeonGPUIDs) {
-		if (GPU.MatchesBus(bus)) {
-			device.setName(GPU.Name);
-		}
-	}
-}
-
-function SendColors(overrideColor) {
-	if (!Controller || vLedPositions.length === 0) {
-		return;
-	}
-
-	const RGBData = [];
-
-	for (let iIdx = 0; iIdx < vLedPositions.length; iIdx++) {
-		const iPxX = vLedPositions[iIdx][0];
-		const iPxY = vLedPositions[iIdx][1];
-		let color;
-
-		if (overrideColor) {
-			color = hexToRgb(overrideColor);
-		} else if (LightingMode === "Forced") {
-			color = hexToRgb(forcedColor);
-		} else {
-			color = device.color(iPxX, iPxY);
-		}
-
-		// ENE controllers take each LED as Red, Blue, Green.
-		RGBData.push(color[0], color[2], color[1]);
-	}
-
-	const changed = RGBData.length !== OldRGBData.length || RGBData.some((value, index) => value !== OldRGBData[index]);
-
-	if (changed && Controller.WriteDirectColors(RGBData)) {
-		OldRGBData = RGBData;
-	}
+	return CARDS;
 }
 
 /**
- * Lets the ENE controller code run during Scan, where every bus call takes the address first.
- * @param {FreeAddressBus} bus
- * @param {number} address
+ * The cards this plugin drives: their PCI IDs and the SMBus address of their lighting controller.
+ * BrandGPUList() hands this list to the host, which reads these keys.
  */
-function FreeAddressAccess(bus, address) {
+const CARDS = [
+	{
+		Name: "Asus TUF Radeon RX 7900 XTX Gaming OC",
+		Vendor: 0x1002, // AMD
+		Device: 0x744c, // Navi 31
+		SubVendor: 0x1043, // ASUS
+		SubDevice: 0x0506,
+		Address: 0x67,
+	},
+];
+
+/** The entry of CARDS for the card behind this bus, if this plugin drives it. */
+function cardOn(bus) {
+	const ids = [bus.Vendor(), bus.Product(), bus.SubVendor(), bus.SubDevice()].join(":");
+
+	return CARDS.find((card) => [card.Vendor, card.Device, card.SubVendor, card.SubDevice].join(":") === ids);
+}
+
+/**
+ * Sends one color per LED: `color` ("#rrggbb") on every LED when given, the forced color in Forced
+ * lighting mode, otherwise the canvas under each LED.
+ */
+function sendFrame(color) {
+	if (!controller || ledPositions.length === 0) {
+		return;
+	}
+
+	const fixed = color || (LightingMode === "Forced" ? forcedColor : "");
+	const fixedRgb = fixed ? parseColor(fixed) : null;
+	// The controller takes each LED as red, blue, green.
+	const frame = ledPositions.flatMap(([x, y]) => {
+		const [red, green, blue] = fixedRgb ?? device.color(x, y);
+		return [red, blue, green];
+	});
+	const unchanged = frame.length === lastFrame.length && frame.every((byte, n) => byte === lastFrame[n]);
+
+	if (!unchanged && controller.writeColors(frame)) {
+		lastFrame = frame;
+	}
+}
+
+/** "#rrggbb" to [red, green, blue]. */
+function parseColor(hex) {
+	const value = parseInt(String(hex).replace("#", ""), 16) || 0;
+
+	return [(value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff];
+}
+
+/** During Scan each bus call takes the address first: this gives the calls the address already. */
+function boundTo(bus, address) {
 	return {
-		ReadByte: (register) => bus.ReadByte(address, register),
-		WriteByte: (register, value) => bus.WriteByte(address, register, value),
-		WriteWord: (register, word) => bus.WriteWord(address, register, word),
-		WriteBlock: (register, size, data) => bus.WriteBlock(address, register, size, data),
+		ReadByte: (command) => bus.ReadByte(address, command),
+		WriteByte: (command, value) => bus.WriteByte(address, command, value),
+		WriteWord: (command, word) => bus.WriteWord(address, command, word),
+		WriteBlock: (command, size, data) => bus.WriteBlock(address, command, size, data),
 	};
 }
 
-// Register layout and LED count position for each ENE controller name, as OpenRGB's ENESMBusController reads them.
-const ENEColorsV1 = { direct: 0x8000, effect: 0x8010 };
-const ENEColorsV2 = { direct: 0x8100, effect: 0x8160 };
-const ENEControllerLayouts = {
-	"LED-0116": { colors: ENEColorsV1, ledCountIndex: 0x02 },
-	"DIMM_LED-0102": { colors: ENEColorsV1, ledCountIndex: 0x02 },
-	"DIMM_LED-0103": { colors: ENEColorsV1, ledCountIndex: 0x02 },
-	"AUMA0-E8K4-0101": { colors: ENEColorsV1, ledCountIndex: 0x02 },
-	"AUDA0-E6K5-0101": { colors: ENEColorsV2, ledCountIndex: 0x02 },
-	"AUMA0-E6K5-0104": { colors: ENEColorsV2, ledCountIndex: 0x02 },
-	"AUMA0-E6K5-0105": { colors: ENEColorsV2, ledCountIndex: 0x02 },
-	"AUMA0-E6K5-0106": { colors: ENEColorsV2, ledCountIndex: 0x02 },
-	"AUMA0-E6K5-0008": { colors: ENEColorsV2, ledCountIndex: 0x03 },
-	"AUMA0-E6K5-0107": { colors: ENEColorsV2, ledCountIndex: 0x03 },
-	"AUMA0-E6K5-1107": { colors: ENEColorsV2, ledCountIndex: 0x03 },
-	"AUMA0-E6K5-1110": { colors: ENEColorsV2, ledCountIndex: 0x03 },
-	"AUMA0-E6K5-1111": { colors: ENEColorsV2, ledCountIndex: 0x03 },
-	"AUMA0-E6K5-1113": { colors: ENEColorsV2, ledCountIndex: 0x03 },
-	"AUMA0-E6K5-1114": { colors: ENEColorsV2, ledCountIndex: 0x03 },
+// An ENE controller's registers form a 16-bit space behind a pointer. SMBus command 0x00 sets the pointer
+// (a word sent with its bytes swapped); then command 0x81 reads the register it points at, 0x01 writes it,
+// and 0x03 writes a block from it onwards.
+const SET_POINTER = 0x00;
+const WRITE = 0x01;
+const WRITE_BLOCK = 0x03;
+const READ = 0x81;
+
+// Registers.
+const MODEL = 0x1000; // The controller's model, up to 16 characters.
+const CONFIG = 0x1c00; // Configuration table, which holds the LED count.
+const DIRECT_MODE = 0x8020; // 1: the LEDs show the direct colors; 0: the controller runs its own effect.
+const COMMIT = 0x80a0; // Writing COMMIT_UNTIL_POWER_OFF here makes the changes take effect.
+// The changes then last until power-off. The other value, 0xAA, would save them to the controller's flash:
+// it is never sent.
+const COMMIT_UNTIL_POWER_OFF = 0x01;
+
+// Bytes per block write: whole LEDs, and with its length byte a block fits in an I2C block transfer (32 bytes).
+const BLOCK_BYTES = 30;
+
+// Where each controller model keeps its direct and effect colors, and which byte of the configuration table
+// holds its LED count.
+const FIRST_GENERATION = { direct: 0x8000, effect: 0x8010 };
+const SECOND_GENERATION = { direct: 0x8100, effect: 0x8160 };
+const LAYOUTS = {
+	"LED-0116": { colors: FIRST_GENERATION, countAt: 0x02 },
+	"DIMM_LED-0102": { colors: FIRST_GENERATION, countAt: 0x02 },
+	"DIMM_LED-0103": { colors: FIRST_GENERATION, countAt: 0x02 },
+	"AUMA0-E8K4-0101": { colors: FIRST_GENERATION, countAt: 0x02 },
+	"AUDA0-E6K5-0101": { colors: SECOND_GENERATION, countAt: 0x02 },
+	"AUMA0-E6K5-0104": { colors: SECOND_GENERATION, countAt: 0x02 },
+	"AUMA0-E6K5-0105": { colors: SECOND_GENERATION, countAt: 0x02 },
+	"AUMA0-E6K5-0106": { colors: SECOND_GENERATION, countAt: 0x02 },
+	"AUMA0-E6K5-0008": { colors: SECOND_GENERATION, countAt: 0x03 },
+	"AUMA0-E6K5-0107": { colors: SECOND_GENERATION, countAt: 0x03 },
+	"AUMA0-E6K5-1107": { colors: SECOND_GENERATION, countAt: 0x03 },
+	"AUMA0-E6K5-1110": { colors: SECOND_GENERATION, countAt: 0x03 },
+	"AUMA0-E6K5-1111": { colors: SECOND_GENERATION, countAt: 0x03 },
+	"AUMA0-E6K5-1113": { colors: SECOND_GENERATION, countAt: 0x03 },
+	"AUMA0-E6K5-1114": { colors: SECOND_GENERATION, countAt: 0x03 },
 };
 
-class ENEController {
+class EneController {
 	/**
-	 * @param {{ReadByte: Function, WriteByte: Function, WriteWord: Function, WriteBlock: Function}} access
-	 * The fixed address bus, or FreeAddressAccess() during Scan.
+	 * @param chip Bus calls that take no address: the host's bus once Scan has chosen the address,
+	 * or boundTo() during Scan.
 	 */
-	constructor(access) {
-		this.access = access;
-		this.registers = {
-			deviceName: 0x1000,
-			configTable: 0x1c00,
-			directAccess: 0x8020,
-			apply: 0x80a0,
-		};
-		// 0x01 applies a change until power-off. 0xAA would save it to the controller's flash: never used here.
-		this.applyValue = 0x01;
-		// Whole LEDs per block write: the block and its length byte stay within the 32 bytes of an I2C block transfer.
-		this.maxBlockData = 30;
+	constructor(chip) {
+		this.chip = chip;
+		this.colors = undefined;
 	}
 
-	/** OpenRGB's test: SMBus registers 0xA0 to 0xAF of an ENE controller read back 0 to 15. */
-	static HasSignature(access) {
-		for (let i = 0; i < 16; i++) {
-			if (access.ReadByte(0xa0 + i) !== i) {
-				return false;
-			}
-		}
-
-		return true;
+	/** True when the chip's SMBus registers 0xA0 to 0xAF read back 0 to 15, as ENE controllers do. */
+	static signatureOn(chip) {
+		return [...Array(16).keys()].every((n) => chip.ReadByte(0xa0 + n) === n);
 	}
 
-	selectRegister(register) {
-		return this.access.WriteWord(0x00, ((register << 8) & 0xff00) | ((register >> 8) & 0x00ff));
+	point(register) {
+		return this.chip.WriteWord(SET_POINTER, ((register & 0xff) << 8) | ((register >> 8) & 0xff));
 	}
 
-	readRegister(register) {
-		if (this.selectRegister(register) < 0) {
-			return -1;
-		}
-
-		return this.access.ReadByte(0x81);
+	read(register) {
+		return this.point(register) < 0 ? -1 : this.chip.ReadByte(READ);
 	}
 
-	writeRegister(register, value) {
-		if (this.selectRegister(register) < 0) {
-			return -1;
-		}
-
-		return this.access.WriteByte(0x01, value);
+	write(register, value) {
+		return this.point(register) < 0 ? -1 : this.chip.WriteByte(WRITE, value);
 	}
 
-	writeRegisterBlock(register, data) {
-		if (this.selectRegister(register) < 0) {
-			return -1;
-		}
-
-		return this.access.WriteBlock(0x03, data.length + 1, [data.length, ...data]);
+	writeBlock(register, bytes) {
+		return this.point(register) < 0 ? -1 : this.chip.WriteBlock(WRITE_BLOCK, bytes.length + 1, [bytes.length, ...bytes]);
 	}
 
-	ReadDeviceName() {
-		const characters = [];
+	/** The model the controller reports, such as "AUMA0-E6K5-1110". */
+	model() {
+		let model = "";
 
-		for (let iIdx = 0; iIdx < 16; iIdx++) {
-			const character = this.readRegister(this.registers.deviceName + iIdx);
+		for (let n = 0; n < 16; n++) {
+			const code = this.read(MODEL + n);
 
-			if (character <= 0) {
+			if (code <= 0) {
 				break;
 			}
 
-			characters.push(character);
+			model += String.fromCharCode(code);
 		}
 
-		return String.fromCharCode(...characters);
+		return model;
 	}
 
-	ReadLedCount(controllerName) {
-		const layout = ENEControllerLayouts[controllerName];
+	/** Takes the register layout of `model`, and returns the controller's LED count (0 for an unknown model). */
+	useLayoutOf(model) {
+		const layout = LAYOUTS[model];
 
 		if (!layout) {
 			return 0;
 		}
 
 		this.colors = layout.colors;
+		const count = this.read(CONFIG + layout.countAt);
+		// The direct colors end where the effect colors begin.
+		const room = Math.floor((layout.colors.effect - layout.colors.direct) / 3);
 
-		const ledCount = this.readRegister(this.registers.configTable + layout.ledCountIndex);
-		// The direct color registers end where the effect color registers begin.
-		const maxLedCount = Math.floor((layout.colors.effect - layout.colors.direct) / 3);
-
-		if (ledCount < 0) {
+		if (count < 0) {
 			return 0;
 		}
 
-		if (ledCount > maxLedCount) {
-			device.log(`Device returned out of bounds LED Count: ${ledCount}.`, { toFile: true });
-
-			return maxLedCount;
+		if (count > room) {
+			device.log(`The controller reports ${count} LEDs, but its color registers hold ${room}.`, { toFile: true });
+			return room;
 		}
 
-		return ledCount;
+		return count;
 	}
 
 	/**
-	 * Direct mode on: the controller shows the colors written by WriteDirectColors.
-	 * Direct mode off: it runs its own effect again.
+	 * true: the LEDs show the colors writeColors() sends. false: the controller runs its own effect again.
 	 * @returns {boolean} true when both writes went through.
 	 */
-	SetDirectMode(enabled) {
-		const direct = this.writeRegister(this.registers.directAccess, enabled ? 0x01 : 0x00);
-		const apply = this.writeRegister(this.registers.apply, this.applyValue);
+	setDirectMode(on) {
+		const mode = this.write(DIRECT_MODE, on ? 0x01 : 0x00);
+		const commit = this.write(COMMIT, COMMIT_UNTIL_POWER_OFF);
 
-		return direct >= 0 && apply >= 0;
+		return mode >= 0 && commit >= 0;
 	}
 
-	/** @returns {boolean} true when every block went through. */
-	WriteDirectColors(RGBData) {
+	/**
+	 * Writes a frame, 3 bytes per LED, to the direct color registers.
+	 * @returns {boolean} true when every block went through.
+	 */
+	writeColors(frame) {
 		if (!this.colors) {
 			return false;
 		}
 
-		let succeeded = true;
+		let sent = true;
 
-		for (let offset = 0; offset < RGBData.length; offset += this.maxBlockData) {
-			const block = RGBData.slice(offset, offset + this.maxBlockData);
-
-			if (this.writeRegisterBlock(this.colors.direct + offset, block) < 0) {
-				succeeded = false;
+		for (let offset = 0; offset < frame.length; offset += BLOCK_BYTES) {
+			if (this.writeBlock(this.colors.direct + offset, frame.slice(offset, offset + BLOCK_BYTES)) < 0) {
+				sent = false;
 			}
 		}
 
-		return succeeded;
+		return sent;
 	}
-}
-
-class GPUIdentifier {
-	constructor(Vendor, SubVendor, Device, SubDevice, Address, Name, Model = "") {
-		this.Vendor = Vendor;
-		this.SubVendor = SubVendor;
-		this.Device = Device;
-		this.SubDevice = SubDevice;
-		this.Address = Address;
-		this.Name = Name;
-		this.Model = Model;
-	}
-
-	MatchesBus(bus) {
-		return (
-			this.Vendor === bus.Vendor() &&
-			this.SubVendor === bus.SubVendor() &&
-			this.Device === bus.Product() &&
-			this.SubDevice === bus.SubDevice()
-		);
-	}
-}
-
-class AsusRadeonGPUIdentifier extends GPUIdentifier {
-	constructor(Device, SubDevice, Name, Model = "") {
-		super(0x1002, 0x1043, Device, SubDevice, 0x67, Name, Model);
-	}
-}
-
-class AMDGPUDeviceIds {
-	constructor() {
-		this.NAVI31 = 0x744c;
-	}
-}
-
-class AsusRadeonDeviceIds {
-	constructor() {
-		this.RX7900XTX_TUF_GAMING_OC = 0x0506;
-	}
-}
-
-const AMD = new AMDGPUDeviceIds();
-const AsusRadeonID = new AsusRadeonDeviceIds();
-
-const AsusRadeonGPUIDs = [
-	new AsusRadeonGPUIdentifier(AMD.NAVI31, AsusRadeonID.RX7900XTX_TUF_GAMING_OC, "Asus TUF Radeon RX 7900 XTX Gaming OC"),
-];
-
-/** "#rrggbb" to [red, green, blue]. */
-function hexToRgb(hex) {
-	const value = parseInt(String(hex).replace("#", ""), 16) || 0;
-
-	return [(value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff];
 }
