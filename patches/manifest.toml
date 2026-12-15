@@ -1,8 +1,7 @@
 # Patches for plugins of other repositories, and where each one applies.
 # A host applies a patch only to plugins that come from the repository and
 # one of the branches listed with it. The files a patch changes come from the
-# diff itself. A patch only adds a function: the rest of the plugin, its
-# Publisher() included, stays as it is.
+# diff itself.
 
 [[patch]]
 file = "Asus_Ampere_Lovelace_GPU.patch"

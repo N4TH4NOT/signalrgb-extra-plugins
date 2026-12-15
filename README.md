@@ -39,7 +39,7 @@ The Radeon plugin has it. The patches in `patches/` add it to two plugins of the
 | `ASUS_Legacy_GPU.patch` | `Plugins/Asus/GPUs/ASUS_Legacy_GPU.js` | `beta`, `master` | color cycle effect |
 
 The patches only add a function. It sends the commands the plugin already uses to give the card its own
-lighting back, and saves nothing to the card. The rest of the plugin stays as it is, its `Publisher()` included.
+lighting back, and saves nothing to the card.
 
 ### Compatibility
 
@@ -67,9 +67,6 @@ npm ci --ignore-scripts
 npm test
 python3 scripts/check_patches.py   # checks the patches against the branches of the manifest
 ```
-
-`check_patches.py` fails when a patch no longer applies to one of its branches, or when it changes the
-`Publisher()` of the plugin it patches.
 
 GitHub Actions runs both every week, because the patched plugins keep changing upstream.
 

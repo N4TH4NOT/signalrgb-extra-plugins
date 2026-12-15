@@ -2,7 +2,6 @@ Add RestoreHardwareMode() to the ASUS Ampere/Lovelace GPU plugin of SignalRGB.
 
 The function hands the card back to its hardware lighting (its rainbow effect).
 It sends the commands the plugin already uses for that, and saves nothing to the card.
-The patch only adds this function: the rest of the plugin, its Publisher() included, stays as it is.
 manifest.toml lists the repository and the branches this patch applies to.
 
 diff --git a/Plugins/Asus/GPUs/Asus_Ampere_Lovelace_GPU.js b/Plugins/Asus/GPUs/Asus_Ampere_Lovelace_GPU.js
