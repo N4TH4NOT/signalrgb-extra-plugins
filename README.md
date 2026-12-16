@@ -1,6 +1,7 @@
 # SignalRGB extra plugins
 
-Unofficial plugins and patches in the [SignalRGB](https://signalrgb.com) plugin format.
+Unofficial plugins and patches in the [SignalRGB](https://signalrgb.com) plugin format, and Linux kernel
+patches that let them reach the lighting of AMD graphics cards.
 They are not made, reviewed or endorsed by WhirlwindFX (SignalRGB), ASUS or AMD.
 
 ## Asus TUF Radeon RX 7900 XTX
@@ -25,7 +26,10 @@ Close Armoury Crate first: its `LightingService.exe` also drives the card.
 ### On Linux
 
 The controller sits on the amdgpu "OEM" I2C bus. Linux exposes that bus from kernel 6.15, and only when the
-card's VBIOS declares it. The host needs the `i2c-dev` module and read-write access to the bus's `/dev/i2c-*` node.
+card's VBIOS declares it, as this card's VBIOS does. For Linux 6.12, the kernel of Debian 13,
+[`kernel/amdgpu-oem-i2c`](kernel/amdgpu-oem-i2c) has patches that add the bus, for this card and other Radeon
+families, with a script that tells which patches a card needs. The host needs the `i2c-dev` module and
+read-write access to the bus's `/dev/i2c-*` node.
 
 ## RestoreHardwareMode
 
@@ -67,10 +71,12 @@ git apply /path/to/patches/ASUS_Legacy_GPU.patch
 ```sh
 npm ci --ignore-scripts
 npm test
-python3 scripts/check_patches.py   # checks the patches against the branches of the manifest
+python3 scripts/check_patches.py                        # plugin patches, against the branches of the manifest
+python3 -m unittest discover -s kernel/amdgpu-oem-i2c   # the card check script
+python3 scripts/check_kernel_patches.py                 # kernel patches, against the latest Linux 6.12
 ```
 
-GitHub Actions runs both every week, because the patched plugins keep changing upstream.
+GitHub Actions runs them every week, because the patched plugins and Linux 6.12 keep changing upstream.
 
 ## Where the code comes from
 
@@ -85,7 +91,12 @@ The ENE controller models and their register layout come from OpenRGB.
 A patch holds no copy of the plugin it changes, only the new function and the two unchanged lines that tell
 `git apply` where it goes: the blank line before it and the first line of the function that follows it.
 
+The kernel patches are backports of Linux commits by AMD, listed in
+[`kernel/amdgpu-oem-i2c`](kernel/amdgpu-oem-i2c#credits-and-license).
+
 ## License
 
 [MIT](LICENSE), for what this repository adds. The SignalRGB plugin repository has no license: the code that
 comes from it, in the Radeon plugin and in the files the patches change, belongs to its authors.
+The kernel patches, like the Linux files they change, are under the MIT license written at the top of those
+files.

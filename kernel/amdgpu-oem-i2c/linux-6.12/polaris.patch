@@ -1,0 +1,95 @@
+amdgpu: register the OEM I2C bus on Radeon RX 400 and RX 500 (Polaris), Linux 6.12
+
+For Polaris 10, Polaris 11 and Polaris 12: display engine DCE 11.2. This patch stands
+alone: it does not need common.patch. On these cards the OEM bus is the VBIOS bus with
+id 0x97, the VGA DDC lines, which the display core does not use. The patch registers it
+as "AMDGPU i2c bit bus OEM 0x97", as Linux 6.15 and later do. The bus is freed with the
+other amdgpu I2C buses when the driver stops.
+
+Backport to 6.12 of this Linux commit by Alex Deucher (AMD), reviewed by Harry Wentland:
+  20f48be63d1a drm/amdgpu: add OEM i2c bus for polaris chips
+It counts the VBIOS bus entries with amdgpu_atombios_gpio_i2c_num_entries(), as Linux
+does today. Linux 6.12 already has that helper.
+
+Base: Debian linux-source-6.12 6.12.121-1. Apply it from the top of the kernel source:
+  patch -p1 < polaris.patch
+
+diff --git a/drivers/gpu/drm/amd/amdgpu/amdgpu_atombios.c b/drivers/gpu/drm/amd/amdgpu/amdgpu_atombios.c
+index 433757b..dc326d9 100644
+--- a/drivers/gpu/drm/amd/amdgpu/amdgpu_atombios.c
++++ b/drivers/gpu/drm/amd/amdgpu/amdgpu_atombios.c
+@@ -157,6 +157,37 @@ void amdgpu_atombios_i2c_init(struct amdgpu_device *adev)
+ 	}
+ }
+ 
++void amdgpu_atombios_oem_i2c_init(struct amdgpu_device *adev, u8 i2c_id)
++{
++	struct atom_context *ctx = adev->mode_info.atom_context;
++	ATOM_GPIO_I2C_ASSIGMENT *gpio;
++	struct amdgpu_i2c_bus_rec i2c;
++	int index = GetIndexIntoMasterTable(DATA, GPIO_I2C_Info);
++	struct _ATOM_GPIO_I2C_INFO *i2c_info;
++	uint16_t data_offset, size;
++	int i, num_indices;
++	char stmp[32];
++
++	if (amdgpu_atom_parse_data_header(ctx, index, &size, NULL, NULL, &data_offset)) {
++		i2c_info = (struct _ATOM_GPIO_I2C_INFO *)(ctx->bios + data_offset);
++
++		num_indices = amdgpu_atombios_gpio_i2c_num_entries(size);
++
++		gpio = &i2c_info->asGPIO_Info[0];
++		for (i = 0; i < num_indices; i++) {
++			i2c = amdgpu_atombios_get_bus_rec_for_i2c_gpio(gpio);
++
++			if (i2c.valid && i2c.i2c_id == i2c_id) {
++				sprintf(stmp, "OEM 0x%x", i2c.i2c_id);
++				adev->i2c_bus[i] = amdgpu_i2c_create(adev_to_drm(adev), &i2c, stmp);
++				break;
++			}
++			gpio = (ATOM_GPIO_I2C_ASSIGMENT *)
++				((u8 *)gpio + sizeof(ATOM_GPIO_I2C_ASSIGMENT));
++		}
++	}
++}
++
+ struct amdgpu_gpio_rec
+ amdgpu_atombios_lookup_gpio(struct amdgpu_device *adev,
+ 			    u8 id)
+diff --git a/drivers/gpu/drm/amd/amdgpu/amdgpu_atombios.h b/drivers/gpu/drm/amd/amdgpu/amdgpu_atombios.h
+index 0811474..64578c6 100644
+--- a/drivers/gpu/drm/amd/amdgpu/amdgpu_atombios.h
++++ b/drivers/gpu/drm/amd/amdgpu/amdgpu_atombios.h
+@@ -136,6 +136,7 @@ amdgpu_atombios_lookup_gpio(struct amdgpu_device *adev,
+ struct amdgpu_i2c_bus_rec amdgpu_atombios_lookup_i2c_gpio(struct amdgpu_device *adev,
+ 							  uint8_t id);
+ void amdgpu_atombios_i2c_init(struct amdgpu_device *adev);
++void amdgpu_atombios_oem_i2c_init(struct amdgpu_device *adev, u8 i2c_id);
+ 
+ bool amdgpu_atombios_has_dce_engine_info(struct amdgpu_device *adev);
+ 
+diff --git a/drivers/gpu/drm/amd/amdgpu/amdgpu_i2c.c b/drivers/gpu/drm/amd/amdgpu/amdgpu_i2c.c
+index 72f73a1..8179d08 100644
+--- a/drivers/gpu/drm/amd/amdgpu/amdgpu_i2c.c
++++ b/drivers/gpu/drm/amd/amdgpu/amdgpu_i2c.c
+@@ -228,8 +228,19 @@ void amdgpu_i2c_destroy(struct amdgpu_i2c_chan *i2c)
+ void amdgpu_i2c_init(struct amdgpu_device *adev)
+ {
+ 	if (!adev->is_atom_fw) {
+-		if (!amdgpu_device_has_dc_support(adev))
++		if (!amdgpu_device_has_dc_support(adev)) {
+ 			amdgpu_atombios_i2c_init(adev);
++		} else {
++			switch (adev->asic_type) {
++			case CHIP_POLARIS10:
++			case CHIP_POLARIS11:
++			case CHIP_POLARIS12:
++				amdgpu_atombios_oem_i2c_init(adev, 0x97);
++				break;
++			default:
++				break;
++			}
++		}
+ 	}
+ }
+ 

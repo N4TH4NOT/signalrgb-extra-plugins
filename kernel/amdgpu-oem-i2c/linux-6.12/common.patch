@@ -1,0 +1,221 @@
+amdgpu: register the OEM I2C bus on Linux 6.12
+
+For Radeon RX 5000, RX 6000, RX 7000 and RX 9000 cards: display engines DCN 2.0, 3.0,
+3.0.2, 3.0.3, 3.2, 3.2.1 and 4.0.1. Radeon RX Vega and Radeon VII also need vega.patch.
+
+On these cards, Linux 6.12 already reads the OEM bus from the VBIOS and sets it up in the
+display core (dc->res_pool->oem_device), but never registers it as an I2C adapter. This
+patch registers it as "AMDGPU DM i2c OEM bus", as Linux 6.15 and later do, and removes it
+first when the display driver stops.
+
+Backport to 6.12 of these Linux commits:
+  0371dbd42367 drm/amd/display/dm: drop extra parameters to create_i2c()
+  b217105acbfa drm/amd/display/dm: handle OEM i2c buses in i2c functions
+  44810f8de2fb drm/amd/display/dc: add a new helper to fetch the OEM ddc_service
+  3d5470c97314 drm/amd/display/dm: add support for OEM i2c bus
+  89923fb7ead4 drm/amd/display: remove oem i2c adapter on finish
+by Alex Deucher (AMD), reviewed by Harry Wentland, and the last by Geoffrey McRae (AMD),
+reviewed by Alex Deucher. 33da70bd1e11 from the same series is already in Debian 6.12.
+
+Base: Debian linux-source-6.12 6.12.121-1. Apply it from the top of the kernel source:
+  patch -p1 < common.patch
+
+diff --git a/drivers/gpu/drm/amd/amdgpu/amdgpu_mode.h b/drivers/gpu/drm/amd/amdgpu/amdgpu_mode.h
+index 5e3faef..6da4f94 100644
+--- a/drivers/gpu/drm/amd/amdgpu/amdgpu_mode.h
++++ b/drivers/gpu/drm/amd/amdgpu/amdgpu_mode.h
+@@ -609,6 +609,7 @@ struct amdgpu_i2c_adapter {
+ 	struct i2c_adapter base;
+ 
+ 	struct ddc_service *ddc_service;
++	bool oem;
+ };
+ 
+ #define TO_DM_AUX(x) container_of((x), struct amdgpu_dm_dp_aux, aux)
+diff --git a/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.c b/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.c
+index 0302109..00e4fe6 100644
+--- a/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.c
++++ b/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.c
+@@ -177,6 +177,8 @@ static int amdgpu_dm_init(struct amdgpu_device *adev);
+ static void amdgpu_dm_fini(struct amdgpu_device *adev);
+ static bool is_freesync_video_mode(const struct drm_display_mode *mode, struct amdgpu_dm_connector *aconnector);
+ static void reset_freesync_config_for_crtc(struct dm_crtc_state *new_crtc_state);
++static struct amdgpu_i2c_adapter *
++create_i2c(struct ddc_service *ddc_service, bool oem);
+ 
+ static enum drm_mode_subconnector get_subconnector_type(struct dc_link *link)
+ {
+@@ -2885,6 +2887,44 @@ static int amdgpu_dm_smu_write_watermarks_table(struct amdgpu_device *adev)
+ 	return 0;
+ }
+ 
++static int dm_oem_i2c_hw_init(struct amdgpu_device *adev)
++{
++	struct amdgpu_display_manager *dm = &adev->dm;
++	struct amdgpu_i2c_adapter *oem_i2c;
++	struct ddc_service *oem_ddc_service;
++	int r;
++
++	oem_ddc_service = dc_get_oem_i2c_device(adev->dm.dc);
++	if (oem_ddc_service) {
++		oem_i2c = create_i2c(oem_ddc_service, true);
++		if (!oem_i2c) {
++			dev_info(adev->dev, "Failed to create oem i2c adapter data\n");
++			return -ENOMEM;
++		}
++
++		r = i2c_add_adapter(&oem_i2c->base);
++		if (r) {
++			dev_info(adev->dev, "Failed to register oem i2c\n");
++			kfree(oem_i2c);
++			return r;
++		}
++		dm->oem_i2c = oem_i2c;
++	}
++
++	return 0;
++}
++
++static void dm_oem_i2c_hw_fini(struct amdgpu_device *adev)
++{
++	struct amdgpu_display_manager *dm = &adev->dm;
++
++	if (dm->oem_i2c) {
++		i2c_del_adapter(&dm->oem_i2c->base);
++		kfree(dm->oem_i2c);
++		dm->oem_i2c = NULL;
++	}
++}
++
+ /**
+  * dm_hw_init() - Initialize DC device
+  * @handle: The base driver device containing the amdgpu_dm device.
+@@ -2916,6 +2956,10 @@ static int dm_hw_init(void *handle)
+ 		return r;
+ 	amdgpu_dm_hpd_init(adev);
+ 
++	r = dm_oem_i2c_hw_init(adev);
++	if (r)
++		dev_info(adev->dev, "Failed to add OEM i2c bus\n");
++
+ 	return 0;
+ }
+ 
+@@ -2931,6 +2975,8 @@ static int dm_hw_fini(void *handle)
+ {
+ 	struct amdgpu_device *adev = (struct amdgpu_device *)handle;
+ 
++	dm_oem_i2c_hw_fini(adev);
++
+ 	amdgpu_dm_hpd_fini(adev);
+ 
+ 	amdgpu_dm_irq_fini(adev);
+@@ -8380,11 +8426,18 @@ static int amdgpu_dm_i2c_xfer(struct i2c_adapter *i2c_adap,
+ 		cmd.payloads[i].data = msgs[i].buf;
+ 	}
+ 
+-	if (dc_submit_i2c(
+-			ddc_service->ctx->dc,
+-			ddc_service->link->link_index,
+-			&cmd))
+-		result = num;
++	if (i2c->oem) {
++		if (dc_submit_i2c_oem(
++			    ddc_service->ctx->dc,
++			    &cmd))
++			result = num;
++	} else {
++		if (dc_submit_i2c(
++			    ddc_service->ctx->dc,
++			    ddc_service->link->link_index,
++			    &cmd))
++			result = num;
++	}
+ 
+ 	kfree(cmd.payloads);
+ 	return result;
+@@ -8401,9 +8454,7 @@ static const struct i2c_algorithm amdgpu_dm_i2c_algo = {
+ };
+ 
+ static struct amdgpu_i2c_adapter *
+-create_i2c(struct ddc_service *ddc_service,
+-	   int link_index,
+-	   int *res)
++create_i2c(struct ddc_service *ddc_service, bool oem)
+ {
+ 	struct amdgpu_device *adev = ddc_service->ctx->driver_context;
+ 	struct amdgpu_i2c_adapter *i2c;
+@@ -8414,9 +8465,14 @@ create_i2c(struct ddc_service *ddc_service,
+ 	i2c->base.owner = THIS_MODULE;
+ 	i2c->base.dev.parent = &adev->pdev->dev;
+ 	i2c->base.algo = &amdgpu_dm_i2c_algo;
+-	snprintf(i2c->base.name, sizeof(i2c->base.name), "AMDGPU DM i2c hw bus %d", link_index);
++	if (oem)
++		snprintf(i2c->base.name, sizeof(i2c->base.name), "AMDGPU DM i2c OEM bus");
++	else
++		snprintf(i2c->base.name, sizeof(i2c->base.name), "AMDGPU DM i2c hw bus %d",
++			 ddc_service->link->link_index);
+ 	i2c_set_adapdata(&i2c->base, i2c);
+ 	i2c->ddc_service = ddc_service;
++	i2c->oem = oem;
+ 
+ 	return i2c;
+ }
+@@ -8441,7 +8497,7 @@ static int amdgpu_dm_connector_init(struct amdgpu_display_manager *dm,
+ 	link->priv = aconnector;
+ 
+ 
+-	i2c = create_i2c(link->ddc, link->link_index, &res);
++	i2c = create_i2c(link->ddc, false);
+ 	if (!i2c) {
+ 		DRM_ERROR("Failed to create i2c adapter data\n");
+ 		return -ENOMEM;
+diff --git a/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.h b/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.h
+index db707c2..ac8f9ed 100644
+--- a/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.h
++++ b/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.h
+@@ -606,6 +606,13 @@ struct amdgpu_display_manager {
+ 	 * Bounding box data read from dmub during early initialization for DCN4+
+ 	 */
+ 	struct dml2_soc_bb *bb_from_dmub;
++
++	/**
++	 * @oem_i2c:
++	 *
++	 * OEM i2c bus
++	 */
++	struct amdgpu_i2c_adapter *oem_i2c;
+ };
+ 
+ enum dsc_clock_force_state {
+diff --git a/drivers/gpu/drm/amd/display/dc/core/dc_link_exports.c b/drivers/gpu/drm/amd/display/dc/core/dc_link_exports.c
+index dfdfe22..56c3e6a 100644
+--- a/drivers/gpu/drm/amd/display/dc/core/dc_link_exports.c
++++ b/drivers/gpu/drm/amd/display/dc/core/dc_link_exports.c
+@@ -142,6 +142,12 @@ bool dc_link_update_dsc_config(struct pipe_ctx *pipe_ctx)
+ 	return link->dc->link_srv->update_dsc_config(pipe_ctx);
+ }
+ 
++struct ddc_service *
++dc_get_oem_i2c_device(struct dc *dc)
++{
++	return dc->res_pool->oem_device;
++}
++
+ bool dc_is_oem_i2c_device_present(
+ 	struct dc *dc,
+ 	size_t slave_address)
+diff --git a/drivers/gpu/drm/amd/display/dc/dc.h b/drivers/gpu/drm/amd/display/dc/dc.h
+index f7cd6cb..4ae2b56 100644
+--- a/drivers/gpu/drm/amd/display/dc/dc.h
++++ b/drivers/gpu/drm/amd/display/dc/dc.h
+@@ -1931,6 +1931,9 @@ int dc_link_aux_transfer_raw(struct ddc_service *ddc,
+ 		struct aux_payload *payload,
+ 		enum aux_return_code_type *operation_result);
+ 
++struct ddc_service *
++dc_get_oem_i2c_device(struct dc *dc);
++
+ bool dc_is_oem_i2c_device_present(
+ 	struct dc *dc,
+ 	size_t slave_address
