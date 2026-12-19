@@ -155,8 +155,8 @@ to your copy.
 Check that the module fits the running kernel. Both lines must be the same:
 
 ```sh
-modinfo -F vermagic drivers/gpu/drm/amd/amdgpu/amdgpu.ko
-modinfo -F vermagic amdgpu
+/usr/sbin/modinfo -F vermagic drivers/gpu/drm/amd/amdgpu/amdgpu.ko
+/usr/sbin/modinfo -F vermagic amdgpu
 ```
 
 For example: `6.12.121+deb13-amd64 SMP preempt mod_unload modversions`.
@@ -172,14 +172,14 @@ xz -f --check=crc32 --lzma2=dict=1MiB amdgpu.ko
 sudo install -D -m 644 amdgpu.ko.xz /lib/modules/$(uname -r)/updates/amdgpu-oem-i2c/amdgpu.ko.xz
 sudo depmod -a $(uname -r)
 sudo update-initramfs -u -k $(uname -r)
-modinfo -n amdgpu
+/usr/sbin/modinfo -n amdgpu
 ```
 
 - `strip` removes the debugging data, most of the 600 MB that the build makes. What is left has the size of
   Debian's module: about 4 MB once compressed.
 - Modules in `updates` come before Debian's. Debian's module stays in place, untouched.
 - Debian loads amdgpu from the boot image, early in the boot. `update-initramfs` puts the new module in it.
-- `modinfo -n amdgpu` must print the path in `updates/amdgpu-oem-i2c`.
+- The last command must print the path in `updates/amdgpu-oem-i2c`.
 
 With Secure Boot on, sign the module between `strip` and `xz`: see [Secure Boot](#secure-boot).
 
@@ -298,12 +298,13 @@ Anyone who can read `MOK.priv` can sign modules that your kernel will trust: kee
 
 ## How the patches were checked
 
-- They apply with no offset and no fuzz to Debian's `linux-source-6.12` 6.12.121-1 and to Linux 6.12.122,
-  alone and together. `scripts/check_kernel_patches.py` repeats this check every week on GitHub Actions,
-  against the latest Linux 6.12.
+- They apply with no offset and no fuzz to Debian's `linux-source-6.12` 6.12.121-1 and 6.12.122-1, and to
+  Linux 6.12.122, alone and together. `scripts/check_kernel_patches.py` repeats this check every week on
+  GitHub Actions, against the latest Linux 6.12.
 - The amdgpu module builds with no warnings against Debian's `linux-headers-6.12.121+deb13-amd64` with
-  gcc 14: with `common.patch`, with `polaris.patch`, and with all three patches. Its version string and
-  dependencies match those of Debian's module.
+  gcc 14: with `common.patch`, with `polaris.patch`, and with all three patches. With `common.patch`, it also
+  builds with no warnings against `linux-headers-6.12.122+deb13-amd64`. Its version string and dependencies
+  match those of Debian's module.
 - `check_oem_i2c.py` has tests on VBIOS images built for them. On an Asus TUF RX 7900 XTX, it finds the OEM
   bus that the VBIOS declares, with the address of the lighting controller.
 - **Not run on a card yet.** No patched module has been loaded on hardware so far.
