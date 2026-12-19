@@ -46,7 +46,7 @@ For each AMD GPU, it reads the GPU family and the VBIOS through the card's rende
 and which patches to apply. For an Asus TUF RX 7900 XTX on Debian 13:
 
 ```
-Linux 6.12.118+deb13-amd64: no OEM bus support. The patches in linux-6.12/ add it.
+Linux 6.12.118+deb13-amd64: exposes the OEM bus only with the patches in linux-6.12/.
 
 0000:03:00.0  AMD 1002:744c, subsystem 1043:0506
   GPU:      Navi 31 (Radeon RX 7900), display engine DCN 3.2
@@ -192,8 +192,9 @@ python3 check_oem_i2c.py
 grep -H . /sys/bus/i2c/devices/i2c-*/name | grep -i oem
 ```
 
-The second command prints a line like `/sys/bus/i2c/devices/i2c-16/name:AMDGPU DM i2c OEM bus`: the bus is
-`/dev/i2c-16`. On Polaris, its name is `AMDGPU i2c bit bus OEM 0x97`.
+The script now shows the bus: `OEM bus:  /dev/i2c-10 (AMDGPU DM i2c OEM bus). Nothing to do.` The second
+command prints a line like `/sys/bus/i2c/devices/i2c-10/name:AMDGPU DM i2c OEM bus`: the bus is `/dev/i2c-10`.
+The number can change after a restart. On Polaris, the name of the bus is `AMDGPU i2c bit bus OEM 0x97`.
 
 Lighting software opens the bus through its `/dev/i2c-*` node, which needs the `i2c-dev` module. To load
 it now and at every start:
@@ -271,6 +272,9 @@ Anyone who can read `MOK.priv` can sign modules that your kernel will trust: kee
 - **Tainted kernel.** The kernel marks itself as running a module built outside its tree, and unsigned
   unless you signed it (taint flags `O` and `E`). It runs the same. When you report a bug to Debian or to
   the kernel developers, they may ask you to reproduce it with Debian's own module first.
+- **The bus is slow, and uses CPU time.** The driver moves each bit itself, and a CPU core waits for it: about
+  0.14 ms per byte on an RX 7900 XTX. An animated effect on the 4 LEDs of that card, at 30 frames per second,
+  takes about 8% of one core.
 - **Unbinding the GPU waits for the bus.** If the GPU is unbound from the driver while a program has the bus
   open, the unbind waits until that program closes it. Linux 6.15 and later do the same.
 - **Security fixes still arrive.** A Debian kernel update with an amdgpu fix brings a new kernel version,
@@ -307,7 +311,9 @@ Anyone who can read `MOK.priv` can sign modules that your kernel will trust: kee
   match those of Debian's module.
 - `check_oem_i2c.py` has tests on VBIOS images built for them. On an Asus TUF RX 7900 XTX, it finds the OEM
   bus that the VBIOS declares, with the address of the lighting controller.
-- **Not run on a card yet.** No patched module has been loaded on hardware so far.
+- `common.patch` runs on an Asus TUF RX 7900 XTX, with Debian's 6.12.122 kernel: the bus appears, the
+  lighting controller answers at `0x67`, and the Radeon plugin of this repository sets its colors.
+- **Not run on hardware yet:** `vega.patch` and `polaris.patch`.
 
 ## Credits and license
 

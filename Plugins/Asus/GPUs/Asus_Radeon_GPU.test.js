@@ -125,8 +125,12 @@ beforeEach(() => {
 	});
 });
 
-/** Initializes the plugin on a TUF RX 7900 XTX whose controller has 22 LEDs. */
-function initializedCard(controller = new SimulatedENEController("AUMA0-E6K5-1110", 22)) {
+/** The controller of an Asus TUF RX 7900 XTX, as read on the card. */
+const LEDCount = 4;
+const cardController = () => new SimulatedENEController("AUMA0-E6K5-0107", LEDCount);
+
+/** Initializes the plugin on an Asus TUF RX 7900 XTX. */
+function initializedCard(controller = cardController()) {
 	const { fixed } = MockGPUBus({ controller });
 	global.bus = fixed;
 	Plugin.Initialize();
@@ -136,7 +140,7 @@ function initializedCard(controller = new SimulatedENEController("AUMA0-E6K5-111
 
 describe("Asus Radeon GPU", () => {
 	test("Scan finds the ENE controller of an Asus TUF RX 7900 XTX", () => {
-		const controller = new SimulatedENEController("AUMA0-E6K5-1110", 22);
+		const controller = cardController();
 		const { free } = MockGPUBus({ controller });
 
 		expect(Plugin.Scan(free)).toEqual([Address]);
@@ -150,7 +154,7 @@ describe("Asus Radeon GPU", () => {
 		["another Asus Radeon card", { subDevice: 0x1234 }],
 		["another brand of card", { subVendor: 0x1849 }],
 	])("Scan leaves %s alone", (_, busOptions) => {
-		const controller = new SimulatedENEController("AUMA0-E6K5-1110", 22);
+		const controller = cardController();
 		const { free } = MockGPUBus({ controller, ...busOptions });
 
 		expect(Plugin.Scan(free)).toEqual([]);
@@ -160,7 +164,7 @@ describe("Asus Radeon GPU", () => {
 	});
 
 	test("Scan writes nothing to a chip without the ENE signature", () => {
-		const controller = new SimulatedENEController("AUMA0-E6K5-1110", 22);
+		const controller = cardController();
 		controller.ReadByte = jest.fn(() => 0x00);
 
 		const { free } = MockGPUBus({ controller });
@@ -183,19 +187,31 @@ describe("Asus Radeon GPU", () => {
 		const { controller, fixed } = initializedCard();
 
 		expect(global.device.setName).toHaveBeenCalledWith("Asus TUF Radeon RX 7900 XTX Gaming OC");
-		expect(global.device.setControllableLeds.mock.calls[0][0]).toHaveLength(22);
-		expect(global.device.setSize).toHaveBeenCalledWith([22, 1]);
+		expect(global.device.setControllableLeds.mock.calls[0][0]).toHaveLength(LEDCount);
+		expect(global.device.setSize).toHaveBeenCalledWith([LEDCount, 1]);
 		expect(controller.read(0x8020)).toBe(0x01);
 		expect(controller.writes).toContainEqual([0x80a0, 0x01]);
 		expect(controller.writes).not.toContainEqual([0x80a0, 0xaa]);
 		expect(fixed.WriteWord).not.toHaveBeenCalled();
 	});
 
-	test("Render writes every LED as Red, Blue, Green, then only when a color changes", () => {
+	test("LED 1, next to the video outputs, shows the left of the canvas", () => {
 		const { controller } = initializedCard();
+		global.device.color.mockImplementation((x) => [x, 0, 0]);
 
 		Plugin.Render();
-		expect(controller.colorsAt(0x8100, 22)).toEqual(Array(22).fill([10, 30, 20]));
+
+		expect(controller.colorsAt(0x8100, LEDCount)).toEqual([[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]]);
+	});
+
+	test.each([
+		["the card's 4 LEDs", 4],
+		["22 LEDs, in three blocks", 22],
+	])("Render writes %s as Red, Blue, Green, then only when a color changes", (_, count) => {
+		const { controller } = initializedCard(new SimulatedENEController("AUMA0-E6K5-0107", count));
+
+		Plugin.Render();
+		expect(controller.colorsAt(0x8100, count)).toEqual(Array(count).fill([10, 30, 20]));
 
 		const writes = controller.writes.length;
 
@@ -204,7 +220,7 @@ describe("Asus Radeon GPU", () => {
 
 		global.device.color.mockImplementation(() => [1, 2, 3]);
 		Plugin.Render();
-		expect(controller.colorsAt(0x8100, 22)).toEqual(Array(22).fill([1, 3, 2]));
+		expect(controller.colorsAt(0x8100, count)).toEqual(Array(count).fill([1, 3, 2]));
 	});
 
 	test("A frame that did not go through is sent again with the next one", () => {
@@ -215,7 +231,7 @@ describe("Asus Radeon GPU", () => {
 		expect(controller.read(0x8100)).toBe(0);
 
 		Plugin.Render();
-		expect(controller.colorsAt(0x8100, 22)).toEqual(Array(22).fill([10, 30, 20]));
+		expect(controller.colorsAt(0x8100, LEDCount)).toEqual(Array(LEDCount).fill([10, 30, 20]));
 	});
 
 	test("Initialize again sends the whole frame again", () => {
@@ -236,7 +252,7 @@ describe("Asus Radeon GPU", () => {
 
 		Plugin.Render();
 
-		expect(controller.colorsAt(0x8100, 22)).toEqual(Array(22).fill([0x10, 0x30, 0x20]));
+		expect(controller.colorsAt(0x8100, LEDCount)).toEqual(Array(LEDCount).fill([0x10, 0x30, 0x20]));
 		expect(global.device.color).not.toHaveBeenCalled();
 	});
 
@@ -314,7 +330,7 @@ describe("Asus Radeon GPU", () => {
 		Plugin.Shutdown(false);
 
 		expect(controller.read(0x8020)).toBe(0x01);
-		expect(controller.colorsAt(0x8100, 22)).toEqual(Array(22).fill([0xff, 0x00, 0x00]));
+		expect(controller.colorsAt(0x8100, LEDCount)).toEqual(Array(LEDCount).fill([0xff, 0x00, 0x00]));
 	});
 
 	test("Shutdown hands the lighting back to the controller in Hardware mode", () => {
@@ -334,6 +350,6 @@ describe("Asus Radeon GPU", () => {
 		Plugin.Shutdown(true);
 
 		expect(controller.read(0x8020)).toBe(0x01);
-		expect(controller.colorsAt(0x8100, 22)).toEqual(Array(22).fill([0, 0, 0]));
+		expect(controller.colorsAt(0x8100, LEDCount)).toEqual(Array(LEDCount).fill([0, 0, 0]));
 	});
 });

@@ -458,9 +458,10 @@ class ENEGPUController {
 		vLedNames = [];
 		vLedPositions = [];
 
+		// LED 1 is the one next to the video outputs: on the left, seen from the side of the case.
 		for (let i = 0; i < this.config.deviceLEDCount; i++) {
 			vLedNames.push(`LED ${i + 1}`);
-			vLedPositions.push([this.config.deviceLEDCount - 1 - i, 0]);
+			vLedPositions.push([i, 0]);
 		}
 
 		device.setControllableLeds(vLedNames, vLedPositions);

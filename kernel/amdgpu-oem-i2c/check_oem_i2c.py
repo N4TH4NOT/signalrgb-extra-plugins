@@ -306,7 +306,7 @@ def main() -> int:
     if series >= (6, 15):
         print(f"Linux {release}: OEM bus support is built in (Linux 6.15 and later).")
     elif series == (6, 12):
-        print(f"Linux {release}: no OEM bus support. The patches in linux-6.12/ add it.")
+        print(f"Linux {release}: exposes the OEM bus only with the patches in linux-6.12/.")
     else:
         print(f"Linux {release}: no OEM bus support. The patches here are for Linux 6.12 only.")
 

@@ -16,7 +16,9 @@ They are not made, reviewed or endorsed by WhirlwindFX (SignalRGB), ASUS or AMD.
   back to the effect saved in it.
 - **SignalRGB checks.** The plugin passes the checks of the SignalRGB plugin repository: its ESLint rules, its
   plugin validator, its duplicate GPU check, and its Jest setup, which runs the plugin's tests.
-- **Status.** Tested against a simulated controller only. Not tested on the card yet.
+- **LEDs.** The card has 4 LEDs in a row. LED 1 is next to the video outputs.
+- **Status.** Tested on the card under Linux: colors, order of the LEDs, and return to the card's own effect.
+  Not tested with SignalRGB on Windows.
 
 ### With SignalRGB on Windows
 
